@@ -1,6 +1,6 @@
 from __future__ import annotations
 import sqlite3
-from app.services.common import TIERS, now
+from app.services.common import TIERS, LISTEN_MODE, WRITABLE_TIERS, now
 
 
 def active_board_id(conn: sqlite3.Connection) -> int:
@@ -82,3 +82,95 @@ def maybe_auto_tier(conn: sqlite3.Connection, board_id: int) -> None:
         cool = conn.execute("SELECT remain_sec FROM cool_state WHERE board_id=?", (board_id,)).fetchone()
         if cool and int(cool["remain_sec"]) <= 0:
             set_tier(conn, board_id, "全速", f"冷却后{c:.1f}")
+
+
+# ---------- 许写中途余量扣穿：快照听法 ----------
+
+def write_cost(conn: sqlite3.Connection) -> int:
+    rules = get_rules(conn)
+    return int(rules["write_cost"]) if rules else 5
+
+
+def settle_write(
+    conn: sqlite3.Connection,
+    board_id: int,
+    payload: str,
+    snap_left: int,
+    snap_tier: str,
+) -> dict:
+    """按按下前抄下的余量快照裁决一笔写（唯一听法，不得翻听）。
+
+    口径：成败只看按下瞬间钉死的 snap_left / snap_tier；
+    收口期间旁路扣点把余量扣到穿零，也不得否决这笔已起的许写。
+    成功时点数从最新余量实扣（允许穿零为负），落点与回执只记快照一侧的数。
+    """
+    cost = write_cost(conn)
+    tier_now = get_tier(conn, board_id)
+    left_now, _cap = get_budget(conn, board_id)
+    landed = False
+    if snap_tier == "停写":
+        result = "失败:停写档"
+    elif snap_tier == "只读":
+        result = "失败:只读档拒写"
+    elif snap_tier not in WRITABLE_TIERS:
+        result = f"失败:快照档{snap_tier}不可写"
+    elif snap_left < cost:
+        result = "失败:预算不足"
+    else:
+        left_now = left_now - cost
+        conn.execute(
+            "UPDATE budget SET points_left=? WHERE board_id=?", (left_now, board_id)
+        )
+        conn.execute(
+            "INSERT INTO store_kv(board_id, key, value) VALUES (?,?,?) "
+            "ON CONFLICT(board_id, key) DO UPDATE SET value=excluded.value",
+            (board_id, "样本", payload),
+        )
+        result = "成功"
+        landed = True
+    evidence = (
+        f"旁证2甲|听{LISTEN_MODE}|前{snap_left}|后{left_now}"
+        f"|档{snap_tier}>{tier_now}"
+    )
+    return {
+        "结果": result,
+        "落点": "有" if landed else "无",
+        "听法": LISTEN_MODE,
+        "旁证": evidence,
+        "档位": tier_now,
+        "档位前": snap_tier,
+        "档位后": tier_now,
+        "预算前": snap_left,
+        "预算余": left_now,
+        "写费": cost,
+    }
+
+
+def put_paper(conn: sqlite3.Connection, board_id: int, name: str, cell: str, value) -> None:
+    conn.execute(
+        "INSERT INTO paper(board_id, name, cell, value, at) VALUES (?,?,?,?,?) "
+        "ON CONFLICT(board_id, name, cell) DO UPDATE SET value=excluded.value, at=excluded.at",
+        (board_id, name, cell, str(value), now()),
+    )
+
+
+def paper_cells(conn: sqlite3.Connection, board_id: int, name: str) -> dict:
+    rows = conn.execute(
+        "SELECT cell, value FROM paper WHERE board_id=? AND name=? ORDER BY cell",
+        (board_id, name),
+    ).fetchall()
+    return {r["cell"]: r["value"] for r in rows}
+
+
+def record_write_paper(
+    conn: sqlite3.Connection,
+    board_id: int,
+    name: str,
+    receipt: dict,
+) -> None:
+    """余扣记2 纸面格：第一格写前余量、第二格写后余量、第三格旁证2甲、
+    最后一格只抄穿零前后余量差（不复述总核四格原文）。"""
+    put_paper(conn, board_id, name, "写前余量", receipt["预算前"])
+    put_paper(conn, board_id, name, "写后余量", receipt["预算余"])
+    put_paper(conn, board_id, name, "旁证2甲", receipt["旁证"])
+    put_paper(conn, board_id, name, "穿零差", receipt["预算余"] - receipt["预算前"])

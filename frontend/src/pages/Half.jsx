@@ -3,7 +3,7 @@ import { api } from "../api";
 
 export default function Half() {
   const [data, setData] = useState(null);
-  const [payload, setPayload] = useState("半烫乙");
+  const [payload, setPayload] = useState("余扣半2");
   const [err, setErr] = useState("");
   const load = () => api("/半烫").then(setData).catch((e) => setErr(String(e.message || e)));
   useEffect(() => { load(); }, []);
@@ -28,7 +28,7 @@ export default function Half() {
   return (
     <div>
       <h1>半烫</h1>
-      <p className="lead">降档过程中的在途写。收口时按现档还是起档，由题面钉。</p>
+      <p className="lead">降档过程中的在途写。起烫钉死快照，收口只听起烫快照（与许写同一听法）。</p>
       {err && <div className="err">{err}</div>}
       <div className="row">
         <input value={payload} onChange={(e) => setPayload(e.target.value)} />
@@ -37,13 +37,15 @@ export default function Half() {
       </div>
       <div className="card">
         <table>
-          <thead><tr><th>载荷</th><th>状态</th><th>起档</th><th>操作</th></tr></thead>
+          <thead><tr><th>载荷</th><th>状态</th><th>起档</th><th>起余量</th><th>听法</th><th>操作</th></tr></thead>
           <tbody>
             {(data?.在途 || []).map((r) => (
               <tr key={r.id}>
                 <td>{r.payload}</td>
                 <td>{r.state}</td>
                 <td>{r.tier_at_start}</td>
+                <td>{r.snap_left}</td>
+                <td>{r.listen}</td>
                 <td>
                   {r.state === "在途" && (
                     <>

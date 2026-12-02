@@ -73,7 +73,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
           result TEXT NOT NULL,
           tier_seen TEXT NOT NULL,
           budget_after INTEGER,
-          at TEXT NOT NULL
+          at TEXT NOT NULL,
+          snap_left INTEGER,
+          snap_tier TEXT,
+          tier_after TEXT,
+          listen TEXT,
+          evidence TEXT
         );
         CREATE TABLE IF NOT EXISTS load_log (
           id INTEGER PRIMARY KEY,
@@ -89,7 +94,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
           payload TEXT NOT NULL,
           state TEXT NOT NULL,
           tier_at_start TEXT NOT NULL,
-          at TEXT NOT NULL
+          at TEXT NOT NULL,
+          snap_left INTEGER,
+          listen TEXT,
+          evidence TEXT
         );
         CREATE TABLE IF NOT EXISTS events (
           id INTEGER PRIMARY KEY,
@@ -111,5 +119,37 @@ def init_schema(conn: sqlite3.Connection) -> None:
           value TEXT NOT NULL,
           PRIMARY KEY(board_id, key)
         );
+        CREATE TABLE IF NOT EXISTS paper (
+          board_id INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          cell TEXT NOT NULL,
+          value TEXT NOT NULL,
+          at TEXT NOT NULL,
+          PRIMARY KEY(board_id, name, cell)
+        );
         '''
     )
+    _ensure_columns(conn)
+
+
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """老库补列：许写中途余量扣穿的快照口径字段。"""
+    want = {
+        "write_log": {
+            "snap_left": "INTEGER",
+            "snap_tier": "TEXT",
+            "tier_after": "TEXT",
+            "listen": "TEXT",
+            "evidence": "TEXT",
+        },
+        "inflight": {
+            "snap_left": "INTEGER",
+            "listen": "TEXT",
+            "evidence": "TEXT",
+        },
+    }
+    for table, cols in want.items():
+        have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col, typ in cols.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
